@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-__all__ = ["Tensor", "no_grad", "is_grad_enabled"]
+__all__ = ["Tensor", "is_grad_enabled", "no_grad"]
 
 _GRAD_ENABLED = True
 
@@ -256,6 +256,133 @@ class Tensor:
 
     def __rmatmul__(self, other: Any) -> Tensor:
         return _as_tensor(other) @ self
+
+    # -------------------------------------------------------------- reductions
+    def sum(self, axis: int | tuple[int, ...] | None = None, keepdims: bool = False) -> Tensor:
+        """Sum over ``axis`` (all axes by default)."""
+        out = _make(self.data.sum(axis=axis, keepdims=keepdims), (self,), "sum")
+
+        def _backward() -> None:
+            g = out.grad
+            if axis is not None and not keepdims:
+                g = np.expand_dims(g, axis)
+            self._accum(np.broadcast_to(g, self.shape))
+
+        out._backward = _backward
+        return out
+
+    def mean(self, axis: int | tuple[int, ...] | None = None, keepdims: bool = False) -> Tensor:
+        """Arithmetic mean over ``axis`` (all axes by default)."""
+        count = self.size if axis is None else int(np.prod(np.take(self.shape, axis)))
+        return self.sum(axis=axis, keepdims=keepdims) / float(count)
+
+    def max(self, axis: int | None = None, keepdims: bool = False) -> Tensor:
+        """Maximum over ``axis``. When several entries tie, the gradient is split evenly."""
+        out = _make(self.data.max(axis=axis, keepdims=keepdims), (self,), "max")
+
+        def _backward() -> None:
+            peak = self.data.max(axis=axis, keepdims=True)
+            mask = (self.data == peak).astype(np.float64)
+            mask /= mask.sum(axis=axis, keepdims=True)
+            g = out.grad
+            if axis is not None and not keepdims:
+                g = np.expand_dims(g, axis)
+            self._accum(mask * g)
+
+        out._backward = _backward
+        return out
+
+    # ------------------------------------------------------------- elementwise
+    def exp(self) -> Tensor:
+        """Element-wise exponential."""
+        out = _make(np.exp(self.data), (self,), "exp")
+
+        def _backward() -> None:
+            self._accum(out.data * out.grad)
+
+        out._backward = _backward
+        return out
+
+    def log(self) -> Tensor:
+        """Element-wise natural logarithm."""
+        out = _make(np.log(self.data), (self,), "log")
+
+        def _backward() -> None:
+            self._accum(out.grad / self.data)
+
+        out._backward = _backward
+        return out
+
+    def relu(self) -> Tensor:
+        """Rectified linear unit, ``max(x, 0)``."""
+        out = _make(np.maximum(self.data, 0.0), (self,), "relu")
+
+        def _backward() -> None:
+            self._accum((self.data > 0.0) * out.grad)
+
+        out._backward = _backward
+        return out
+
+    def tanh(self) -> Tensor:
+        """Element-wise hyperbolic tangent."""
+        out = _make(np.tanh(self.data), (self,), "tanh")
+
+        def _backward() -> None:
+            self._accum((1.0 - out.data**2) * out.grad)
+
+        out._backward = _backward
+        return out
+
+    def sigmoid(self) -> Tensor:
+        """Element-wise logistic sigmoid, computed in a numerically stable way."""
+        z = np.exp(-np.abs(self.data))
+        value = np.where(self.data >= 0, 1.0 / (1.0 + z), z / (1.0 + z))
+        out = _make(value, (self,), "sigmoid")
+
+        def _backward() -> None:
+            self._accum(out.data * (1.0 - out.data) * out.grad)
+
+        out._backward = _backward
+        return out
+
+    # ------------------------------------------------------------- shape / view
+    def reshape(self, *shape: int) -> Tensor:
+        """Return a tensor with the same data viewed with a new shape."""
+        out = _make(self.data.reshape(*shape), (self,), "reshape")
+
+        def _backward() -> None:
+            self._accum(out.grad.reshape(self.shape))
+
+        out._backward = _backward
+        return out
+
+    def transpose(self, *axes: int) -> Tensor:
+        """Permute axes (reverses them if none are given)."""
+        perm = axes or tuple(reversed(range(self.ndim)))
+        out = _make(self.data.transpose(perm), (self,), "transpose")
+
+        def _backward() -> None:
+            self._accum(out.grad.transpose(np.argsort(perm)))
+
+        out._backward = _backward
+        return out
+
+    @property
+    def T(self) -> Tensor:
+        """Shorthand for ``transpose()`` with reversed axes."""
+        return self.transpose()
+
+    def __getitem__(self, index: Any) -> Tensor:
+        """Basic and advanced NumPy indexing; gradients scatter back with ``np.add.at``."""
+        out = _make(self.data[index], (self,), "getitem")
+
+        def _backward() -> None:
+            g = np.zeros_like(self.data)
+            np.add.at(g, index, out.grad)
+            self._accum(g)
+
+        out._backward = _backward
+        return out
 
 
 def _as_tensor(value: Any) -> Tensor:
