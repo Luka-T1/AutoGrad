@@ -1,0 +1,262 @@
+"""A NumPy-backed tensor with reverse-mode automatic differentiation.
+
+Every operation on a :class:`Tensor` records its inputs and a small closure that
+knows how to push the output gradient back to those inputs. Calling
+:meth:`Tensor.backward` walks the recorded graph in reverse topological order
+and accumulates ``d(loss)/d(tensor)`` into each tensor's ``grad`` attribute.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from typing import Any
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+__all__ = ["Tensor", "no_grad", "is_grad_enabled"]
+
+_GRAD_ENABLED = True
+
+
+def is_grad_enabled() -> bool:
+    """Return ``True`` if operations are currently recorded for differentiation."""
+    return _GRAD_ENABLED
+
+
+@contextmanager
+def no_grad() -> Iterator[None]:
+    """Context manager that disables graph recording (useful for evaluation)."""
+    global _GRAD_ENABLED
+    previous = _GRAD_ENABLED
+    _GRAD_ENABLED = False
+    try:
+        yield
+    finally:
+        _GRAD_ENABLED = previous
+
+
+def _unbroadcast(grad: NDArray[np.float64], shape: tuple[int, ...]) -> NDArray[np.float64]:
+    """Sum ``grad`` over the axes that NumPy broadcasting expanded, to match ``shape``."""
+    while grad.ndim > len(shape):
+        grad = grad.sum(axis=0)
+    for axis, size in enumerate(shape):
+        if size == 1 and grad.shape[axis] != 1:
+            grad = grad.sum(axis=axis, keepdims=True)
+    return grad
+
+
+def _make(data: ArrayLike, children: Sequence[Tensor], op: str) -> Tensor:
+    """Create an op result, recording its parents only if gradients are needed."""
+    needs_grad = _GRAD_ENABLED and any(c.requires_grad for c in children)
+    return Tensor(data, requires_grad=needs_grad, _children=children if needs_grad else (), _op=op)
+
+
+class Tensor:
+    """An n-dimensional ``float64`` array that remembers how it was computed.
+
+    Args:
+        data: Anything NumPy can turn into an array. It is copied and cast to float64.
+        requires_grad: Track operations on this tensor and fill ``grad`` on ``backward()``.
+        name: Optional label, shown by the graph visualizer.
+
+    Example:
+        >>> x = Tensor([1.0, 2.0, 3.0], requires_grad=True)
+        >>> y = (x * x).sum()
+        >>> y.backward()
+        >>> x.grad
+        array([2., 4., 6.])
+    """
+
+    # Make NumPy defer to our reflected operators (``ndarray + Tensor`` -> ``Tensor.__radd__``).
+    __array_ufunc__ = None
+
+    def __init__(
+        self,
+        data: ArrayLike,
+        requires_grad: bool = False,
+        name: str = "",
+        _children: Sequence[Tensor] = (),
+        _op: str = "",
+    ) -> None:
+        self.data: NDArray[np.float64] = np.array(data, dtype=np.float64)
+        self.requires_grad = requires_grad
+        self.grad: NDArray[np.float64] = np.zeros_like(self.data)
+        self.name = name
+        self._prev: tuple[Tensor, ...] = tuple(_children)
+        self._op = _op
+        self._backward: Callable[[], None] = lambda: None
+
+    # ------------------------------------------------------------------ basics
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """Shape of the underlying array."""
+        return self.data.shape
+
+    @property
+    def ndim(self) -> int:
+        """Number of dimensions."""
+        return self.data.ndim
+
+    @property
+    def size(self) -> int:
+        """Total number of elements."""
+        return self.data.size
+
+    def item(self) -> float:
+        """Return the value of a single-element tensor as a Python float."""
+        return float(self.data.item())
+
+    def numpy(self) -> NDArray[np.float64]:
+        """Return a copy of the data as a NumPy array."""
+        return self.data.copy()
+
+    def detach(self) -> Tensor:
+        """Return a new tensor with the same values that is cut off from the graph."""
+        return Tensor(self.data)
+
+    def zero_grad(self) -> None:
+        """Reset the accumulated gradient to zero (in place)."""
+        self.grad.fill(0.0)
+
+    def __repr__(self) -> str:
+        tag = f", name={self.name!r}" if self.name else ""
+        flag = ", requires_grad=True" if self.requires_grad else ""
+        return f"Tensor({np.array2string(self.data, precision=4)}{flag}{tag})"
+
+    def _accum(self, grad: NDArray[np.float64]) -> None:
+        if self.requires_grad:
+            self.grad += grad
+
+    # ---------------------------------------------------------------- backward
+    def backward(self, grad: ArrayLike | None = None) -> None:
+        """Back-propagate from this tensor.
+
+        Args:
+            grad: Upstream gradient with the same shape as ``self``. May be omitted only
+                when ``self`` has a single element (a scalar loss), in which case it is 1.
+
+        Gradients are *accumulated* into ``.grad``; call ``zero_grad()`` between steps.
+        """
+        if not self.requires_grad:
+            raise RuntimeError("backward() called on a tensor that does not require grad")
+        if grad is None:
+            if self.size != 1:
+                raise RuntimeError("grad must be given for non-scalar tensors")
+            seed = np.ones_like(self.data)
+        else:
+            seed = np.broadcast_to(np.asarray(grad, dtype=np.float64), self.shape)
+
+        topo: list[Tensor] = []
+        visited: set[int] = set()
+        stack: list[tuple[Tensor, bool]] = [(self, False)]
+        while stack:  # iterative post-order DFS, safe for very deep graphs
+            node, expanded = stack.pop()
+            if expanded:
+                topo.append(node)
+            elif id(node) not in visited:
+                visited.add(id(node))
+                stack.append((node, True))
+                stack.extend((child, False) for child in node._prev)
+
+        self.grad += seed
+        for node in reversed(topo):
+            node._backward()
+
+    # -------------------------------------------------------------- arithmetic
+    def __add__(self, other: Any) -> Tensor:
+        other = _as_tensor(other)
+        out = _make(self.data + other.data, (self, other), "add")
+
+        def _backward() -> None:
+            self._accum(_unbroadcast(out.grad, self.shape))
+            other._accum(_unbroadcast(out.grad, other.shape))
+
+        out._backward = _backward
+        return out
+
+    def __mul__(self, other: Any) -> Tensor:
+        other = _as_tensor(other)
+        out = _make(self.data * other.data, (self, other), "mul")
+
+        def _backward() -> None:
+            self._accum(_unbroadcast(other.data * out.grad, self.shape))
+            other._accum(_unbroadcast(self.data * out.grad, other.shape))
+
+        out._backward = _backward
+        return out
+
+    def __neg__(self) -> Tensor:
+        out = _make(-self.data, (self,), "neg")
+
+        def _backward() -> None:
+            self._accum(-out.grad)
+
+        out._backward = _backward
+        return out
+
+    def __sub__(self, other: Any) -> Tensor:
+        other = _as_tensor(other)
+        out = _make(self.data - other.data, (self, other), "sub")
+
+        def _backward() -> None:
+            self._accum(_unbroadcast(out.grad, self.shape))
+            other._accum(_unbroadcast(-out.grad, other.shape))
+
+        out._backward = _backward
+        return out
+
+    def __truediv__(self, other: Any) -> Tensor:
+        other = _as_tensor(other)
+        out = _make(self.data / other.data, (self, other), "div")
+
+        def _backward() -> None:
+            self._accum(_unbroadcast(out.grad / other.data, self.shape))
+            other._accum(_unbroadcast(-out.grad * self.data / other.data**2, other.shape))
+
+        out._backward = _backward
+        return out
+
+    def __pow__(self, exponent: float) -> Tensor:
+        if not isinstance(exponent, int | float):
+            raise TypeError("only int/float exponents are supported")
+        out = _make(self.data**exponent, (self,), f"pow{exponent:g}")
+
+        def _backward() -> None:
+            self._accum(exponent * self.data ** (exponent - 1) * out.grad)
+
+        out._backward = _backward
+        return out
+
+    def __matmul__(self, other: Any) -> Tensor:
+        other = _as_tensor(other)
+        if self.ndim != 2 or other.ndim != 2:
+            raise ValueError("matmul is implemented for 2-D @ 2-D operands only")
+        out = _make(self.data @ other.data, (self, other), "matmul")
+
+        def _backward() -> None:
+            self._accum(out.grad @ other.data.T)
+            other._accum(self.data.T @ out.grad)
+
+        out._backward = _backward
+        return out
+
+    def __radd__(self, other: Any) -> Tensor:
+        return self + other
+
+    def __rmul__(self, other: Any) -> Tensor:
+        return self * other
+
+    def __rsub__(self, other: Any) -> Tensor:
+        return _as_tensor(other) - self
+
+    def __rtruediv__(self, other: Any) -> Tensor:
+        return _as_tensor(other) / self
+
+    def __rmatmul__(self, other: Any) -> Tensor:
+        return _as_tensor(other) @ self
+
+
+def _as_tensor(value: Any) -> Tensor:
+    return value if isinstance(value, Tensor) else Tensor(value)
