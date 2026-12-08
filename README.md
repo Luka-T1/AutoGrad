@@ -1,3 +1,105 @@
 # micro-autograd
 
-A tiny reverse-mode autograd engine on NumPy tensors.
+A tiny reverse-mode autograd engine on NumPy tensors, small enough to read in one sitting and complete enough to train real networks.
+
+[![CI](https://github.com/Luka-T1/micro-autograd/actions/workflows/ci.yml/badge.svg)](https://github.com/Luka-T1/micro-autograd/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
+
+![Decision boundary of an MLP trained with micro-autograd on two moons](docs/assets/moons_decision_boundary.png)
+
+## Why this is interesting
+
+Scalar autograd toys are great for the idea but stop short of anything you would call a neural network. `micro-autograd` keeps the same core idea and lifts it to **n-dimensional tensors**: broadcasting, matrix multiplication, reductions, indexing and a numerically stable softmax/cross-entropy, all differentiated by hand and **verified against finite differences**.
+
+- One readable file (`tensor.py`) holds the entire engine. Every op is a forward value plus a small `_backward` closure.
+- `nn` (Linear, MLP, ReLU/Tanh/Sigmoid), `optim` (SGD with momentum, Adam) and losses (MSE, cross-entropy) are thin layers on top.
+- A graph visualizer emits **Mermaid** or an **SVG/PNG via Matplotlib**. No Graphviz install needed.
+- `gradcheck` is a public utility: test your own new op in three lines.
+- Fully typed, documented, 50+ tests.
+
+## Quick start
+
+From a clone of the repository (Python 3.12+):
+
+```bash
+pip install -e ".[dev]"      # numpy, matplotlib, pytest, ruff (pinned)
+python examples/moons.py     # trains an MLP, writes docs/assets/moons_decision_boundary.png
+pytest                       # runs the test suite, including finite-difference gradient checks
+```
+
+```python
+import numpy as np
+from micro_autograd import Tensor, nn, optim, functional as F
+
+x = Tensor(np.random.randn(8, 2))
+labels = np.array([0, 1, 0, 1, 1, 0, 0, 1])
+model = nn.MLP(2, [16, 16], 2, activation="tanh")
+opt = optim.Adam(model.parameters(), lr=0.02)
+
+opt.zero_grad()
+loss = F.cross_entropy(model(x), labels)
+loss.backward()  # fills .grad on every parameter
+opt.step()
+```
+
+## How it works
+
+1. A `Tensor` wraps a `float64` NumPy array, a `grad` array of the same shape and the tensors it was computed from.
+2. Each operation (`+`, `@`, `tanh`, `sum`, ...) computes its output eagerly and attaches a closure that maps the output gradient to the input gradients.
+3. Broadcasting is undone in the backward pass by summing gradients over the expanded axes (`_unbroadcast`).
+4. `loss.backward()` topologically sorts the graph (iteratively, so deep graphs are safe) and runs the closures in reverse, *accumulating* into `.grad`.
+5. Optimizers read `.grad` and update `.data` in place; `no_grad()` turns recording off for evaluation.
+6. `gradcheck(fn, inputs)` perturbs every input entry by plus/minus `eps` and compares the central difference with `backward()`.
+
+```mermaid
+flowchart LR
+    x["x (N,2)"] --> mm(["matmul"])
+    w["W (2,H)"] --> mm
+    mm --> add(["add"])
+    b["b (1,H)"] --> add
+    add --> act(["tanh"])
+    act --> loss(["cross_entropy"])
+    loss -. "backward(): dL/dW, dL/db" .-> w
+```
+
+The visualizer renders any real graph, e.g. `python examples/graph_demo.py`:
+
+![Computation graph rendered by micro_autograd.viz](docs/assets/graph.svg)
+
+## Results
+
+| Experiment | Model | Result |
+| --- | --- | --- |
+| Two moons classification (`examples/moons.py`) | MLP 2-16-16-2, tanh, Adam | 99.3% train / 97.3% test accuracy, 300 epochs |
+| Noisy sine regression (`examples/regression.py`) | MLP 1-32-32-1, tanh, Adam | RMSE 0.027 against the noise-free curve |
+| Gradient check (2-8-8-2 tanh MLP, cross-entropy) | all parameters | max abs error vs. finite differences ~1e-10 |
+
+![Regression fit](docs/assets/regression_fit.png)
+
+Numbers come from the fixed seeds used in the examples and run in a few seconds on a laptop CPU.
+
+## References
+
+- A. Karpathy, [micrograd](https://github.com/karpathy/micrograd) and the video "The spelled-out intro to neural networks and backpropagation".
+- A. Griewank, A. Walther, *Evaluating Derivatives* (SIAM, 2008): reverse-mode automatic differentiation.
+- D. Rumelhart, G. Hinton, R. Williams, "Learning representations by back-propagating errors", Nature, 1986.
+- D. Kingma, J. Ba, "Adam: A Method for Stochastic Optimization", ICLR 2015.
+- K. He et al., "Delving Deep into Rectifiers", ICCV 2015 (He initialisation).
+
+## Ideas for future work
+
+- Batched `matmul` and `conv2d` with im2col, plus `Dropout` and `LayerNorm`.
+- Higher-order derivatives (make backward closures themselves differentiable).
+- Mini-batch `DataLoader`, learning-rate schedulers, gradient clipping.
+- Float32 / mixed-precision support and an optional `einsum` primitive.
+- Interactive graph viewer (HTML) and a step-by-step "backprop animation".
+
+## Roadmap / Releases
+
+- **v0.1.0 (current):** Tensor engine, nn (Linear, MLP, activations), SGD/Adam, MSE/cross-entropy, `gradcheck`, Mermaid/Matplotlib graph visualizer, moons and regression examples.
+- **v0.2.0 (idea):** batched matmul, `conv2d`, Dropout/LayerNorm, mini-batch data loading and LR schedulers, published to PyPI.
+
+## License
+
+[MIT](LICENSE) (c) Luka Tomašević
