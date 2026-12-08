@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "micro-autograd"
+version = "0.1.0"
+description = "A tiny reverse-mode autograd engine on NumPy tensors, with a small nn module, optimizers and a graph visualizer."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+authors = [{ name = "Luka Tomašević" }]
+keywords = ["autograd", "automatic-differentiation", "backpropagation", "numpy", "education"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Intended Audience :: Education",
+    "Typing :: Typed",
+]
+dependencies = ["numpy==2.5.5"]
+
+[project.optional-dependencies]
+viz = ["matplotlib==3.11.2"]
+dev = ["matplotlib==3.11.2", "pytest==9.2.0", "ruff==0.17.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/micro_autograd"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
