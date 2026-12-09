@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- `Tensor` with reverse-mode autograd: broadcasting, matmul, reductions, elementwise functions,
+  shape ops and indexing.
+- `gradcheck`, a finite-difference gradient checker.
+- `nn` (`Linear`, `MLP`, ReLU/Tanh/Sigmoid), SGD with momentum and Adam, MSE and cross-entropy
+  losses.
+- Computation-graph visualizer with Mermaid and Matplotlib output (no Graphviz needed).
+- Synthetic datasets and examples: two moons, regression and graph visualization.
+- Test suite with finite-difference gradient checks, and CI running ruff and pytest.
+
+### Changed
+
+- Supports Python 3.10+ with `numpy>=1.24,<3`.
