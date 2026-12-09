@@ -4,7 +4,7 @@ A tiny reverse-mode autograd engine on NumPy tensors, small enough to read in on
 
 [![CI](https://github.com/Luka-T1/micro-autograd/actions/workflows/ci.yml/badge.svg)](https://github.com/Luka-T1/micro-autograd/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
 ![Decision boundary of an MLP trained with micro-autograd on two moons](docs/assets/moons_decision_boundary.png)
 
@@ -20,10 +20,10 @@ Scalar autograd toys are great for the idea but stop short of anything you would
 
 ## Quick start
 
-From a clone of the repository (Python 3.12+):
+From a clone of the repository (Python 3.10+):
 
 ```bash
-pip install -e ".[dev]"      # numpy, matplotlib, pytest, ruff (pinned)
+pip install -e ".[dev]"      # numpy, matplotlib, pytest, ruff
 python examples/moons.py     # trains an MLP, writes docs/assets/moons_decision_boundary.png
 pytest                       # runs the test suite, including finite-difference gradient checks
 ```
