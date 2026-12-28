@@ -51,9 +51,55 @@ def test_matmul_gradient(rng):
     assert gradcheck(lambda a, b: a @ b, [a, b])
 
 
-def test_matmul_requires_2d():
+@pytest.mark.parametrize(
+    ("shape_a", "shape_b"),
+    [
+        ((4, 2, 3), (4, 3, 5)),  # equal batch shapes
+        ((2, 4, 2, 3), (2, 4, 3, 2)),  # several batch axes
+        ((4, 2, 3), (1, 3, 5)),  # size-1 batch axis on the right
+        ((1, 2, 3), (4, 3, 5)),  # size-1 batch axis on the left
+        ((2, 1, 2, 3), (4, 3, 2)),  # both operands are broadcast
+        ((4, 2, 3), (3, 5)),  # batch @ matrix
+        ((2, 3), (4, 3, 5)),  # matrix @ batch
+        ((4, 1, 3), (4, 3, 1)),  # size-1 matrix axes are not batch axes
+    ],
+)
+def test_batched_matmul(rng, shape_a, shape_b):
+    a, b = rand(rng, *shape_a), rand(rng, *shape_b)
+    np.testing.assert_allclose((a @ b).data, np.matmul(a.data, b.data))
+    assert gradcheck(lambda a, b: a @ b, [a, b])
+
+
+def test_batched_matmul_matches_a_loop_over_the_batch(rng):
+    x = rng.normal(size=(4, 2, 3))
+    batched = Tensor(rng.normal(size=(3, 5)), requires_grad=True)
+    looped = Tensor(batched.data, requires_grad=True)
+    ((Tensor(x) @ batched) ** 2).sum().backward()
+    for sample in x:
+        ((Tensor(sample) @ looped) ** 2).sum().backward()
+    np.testing.assert_allclose(batched.grad, looped.grad)
+
+
+def test_matmul_with_batched_ndarray_on_the_left(rng):
+    x = rng.normal(size=(4, 2, 3))
+    assert gradcheck(lambda w: x @ w, [rand(rng, 3, 5)])
+
+
+@pytest.mark.parametrize(
+    ("shape_a", "shape_b"), [((3,), (3,)), ((2, 3), (3,)), ((3,), (3, 2)), ((), (2, 2))]
+)
+def test_matmul_rejects_operands_below_2d(shape_a, shape_b):
+    with pytest.raises(ValueError, match="at least 2 dimensions"):
+        Tensor(np.ones(shape_a)) @ Tensor(np.ones(shape_b))
+
+
+@pytest.mark.parametrize(
+    ("shape_a", "shape_b"),
+    [((2, 3), (4, 2)), ((5, 2, 3), (5, 4, 2)), ((4, 2, 3), (5, 3, 2))],
+)
+def test_matmul_rejects_incompatible_shapes(shape_a, shape_b):
     with pytest.raises(ValueError):
-        Tensor([1.0, 2.0]) @ Tensor([3.0, 4.0])
+        Tensor(np.ones(shape_a)) @ Tensor(np.ones(shape_b))
 
 
 @pytest.mark.parametrize("axis", [None, 0, 1, (0, 1)])
