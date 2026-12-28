@@ -230,14 +230,25 @@ class Tensor:
         return out
 
     def __matmul__(self, other: Any) -> Tensor:
+        """Matrix product over the last two axes, ``(..., N, K) @ (..., K, M) -> (..., N, M)``.
+
+        Both operands need at least two dimensions. Leading batch axes broadcast by NumPy's
+        rules, so a plain matrix can be combined with a batch on either side. Their gradients
+        are summed over the axes that were broadcast.
+        """
         other = _as_tensor(other)
-        if self.ndim != 2 or other.ndim != 2:
-            raise ValueError("matmul is implemented for 2-D @ 2-D operands only")
+        if self.ndim < 2 or other.ndim < 2:
+            raise ValueError(
+                "matmul needs operands with at least 2 dimensions, "
+                f"got shapes {self.shape} and {other.shape}"
+            )
         out = _make(self.data @ other.data, (self, other), "matmul")
 
         def _backward() -> None:
-            self._accum(out.grad @ other.data.T)
-            other._accum(self.data.T @ out.grad)
+            grad_self = out.grad @ np.swapaxes(other.data, -1, -2)
+            grad_other = np.swapaxes(self.data, -1, -2) @ out.grad
+            self._accum(_unbroadcast(grad_self, self.shape))
+            other._accum(_unbroadcast(grad_other, other.shape))
 
         out._backward = _backward
         return out
