@@ -1,8 +1,8 @@
-# micro-autograd
+# AutoGrad
 
 A tiny reverse-mode autograd engine on NumPy tensors, small enough to read in one sitting and complete enough to train real networks.
 
-[![CI](https://github.com/Luka-T1/micro-autograd/actions/workflows/ci.yml/badge.svg)](https://github.com/Luka-T1/micro-autograd/actions/workflows/ci.yml)
+[![CI](https://github.com/Luka-T1/AutoGrad/actions/workflows/ci.yml/badge.svg)](https://github.com/Luka-T1/AutoGrad/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
