@@ -13,7 +13,7 @@ A tiny reverse-mode autograd engine on NumPy tensors, small enough to read in on
 Scalar autograd toys are great for the idea but stop short of anything you would call a neural network. `micro-autograd` keeps the same core idea and lifts it to **n-dimensional tensors**: broadcasting, matrix multiplication, reductions, indexing and a numerically stable softmax/cross-entropy, all differentiated by hand and **verified against finite differences**.
 
 - One readable file (`tensor.py`) holds the entire engine. Every op is a forward value plus a small `_backward` closure.
-- `nn` (Linear, MLP, ReLU/Tanh/Sigmoid), `optim` (SGD with momentum, Adam) and losses (MSE, cross-entropy) are thin layers on top.
+- `nn` (Linear, LayerNorm, Dropout, MLP, ReLU/Tanh/Sigmoid), `optim` (SGD with momentum, Adam) and losses (MSE, cross-entropy) are thin layers on top.
 - A graph visualizer emits **Mermaid** or an **SVG/PNG via Matplotlib**. No Graphviz install needed.
 - `gradcheck` is a public utility: test your own new op in three lines.
 - Fully typed, documented, 50+ tests.
@@ -51,7 +51,8 @@ opt.step()
 4. `loss.backward()` topologically sorts the graph (iteratively, so deep graphs are safe) and runs the closures in reverse, *accumulating* into `.grad`.
 5. Optimizers read `.grad` and update `.data` in place; `no_grad()` turns recording off for evaluation.
 6. `@` multiplies over the last two axes, `(..., N, K) @ (..., K, M) -> (..., N, M)`. Leading batch axes broadcast as in NumPy, so `(B, N, D) @ (D, H)` works without a loop. Operands need at least two dimensions.
-7. `gradcheck(fn, inputs)` perturbs every input entry by plus/minus `eps` and compares the central difference with `backward()`.
+7. Modules start in training mode. `model.eval()` turns `nn.Dropout` into the identity, `model.train()` turns it back on; both apply to all sub-modules. `nn.LayerNorm(features)` normalises the last axis and behaves the same in both modes.
+8. `gradcheck(fn, inputs)` perturbs every input entry by plus/minus `eps` and compares the central difference with `backward()`.
 
 ```mermaid
 flowchart LR
@@ -90,7 +91,7 @@ Numbers come from the fixed seeds used in the examples and run in a few seconds 
 
 ## Ideas for future work
 
-- `conv2d` with im2col, plus `Dropout` and `LayerNorm`.
+- `conv2d` with im2col.
 - Higher-order derivatives (make backward closures themselves differentiable).
 - Mini-batch `DataLoader`, learning-rate schedulers, gradient clipping.
 - Float32 / mixed-precision support and an optional `einsum` primitive.
@@ -99,7 +100,7 @@ Numbers come from the fixed seeds used in the examples and run in a few seconds 
 ## Roadmap / Releases
 
 - **v0.1.0 (current):** Tensor engine, nn (Linear, MLP, activations), SGD/Adam, MSE/cross-entropy, `gradcheck`, Mermaid/Matplotlib graph visualizer, moons and regression examples.
-- **v0.2.0 (in progress):** batched matmul (done), `conv2d`, Dropout/LayerNorm, mini-batch data loading and LR schedulers, published to PyPI.
+- **v0.2.0 (in progress):** batched matmul (done), Dropout/LayerNorm (done), `conv2d`, mini-batch data loading and LR schedulers, published to PyPI.
 
 ## License
 

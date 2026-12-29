@@ -4,13 +4,25 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator, Sequence
-from typing import ClassVar
+from typing import ClassVar, TypeVar
 
 import numpy as np
 
 from micro_autograd.tensor import Tensor
 
-__all__ = ["MLP", "Linear", "Module", "ReLU", "Sequential", "Sigmoid", "Tanh"]
+__all__ = [
+    "MLP",
+    "Dropout",
+    "LayerNorm",
+    "Linear",
+    "Module",
+    "ReLU",
+    "Sequential",
+    "Sigmoid",
+    "Tanh",
+]
+
+M = TypeVar("M", bound="Module")
 
 
 class Module:
@@ -18,7 +30,12 @@ class Module:
 
     Parameters are discovered automatically: every ``Tensor`` attribute with
     ``requires_grad=True`` and every sub-``Module`` (also inside lists/tuples).
+
+    A module starts in training mode. ``eval()`` and ``train()`` switch the mode of the
+    module and all its sub-modules.
     """
+
+    training: bool = True
 
     def forward(self, *args: Tensor) -> Tensor:
         raise NotImplementedError
@@ -42,6 +59,18 @@ class Module:
             else:
                 found[id(child)] = child
         return list(found.values())
+
+    def train(self: M, mode: bool = True) -> M:
+        """Set training mode on this module and all sub-modules, and return ``self``."""
+        self.training = mode
+        for child in self._children():
+            if isinstance(child, Module):
+                child.train(mode)
+        return self
+
+    def eval(self: M) -> M:
+        """Set evaluation mode on this module and all sub-modules, and return ``self``."""
+        return self.train(False)
 
     def zero_grad(self) -> None:
         """Zero the gradients of all parameters."""
@@ -102,6 +131,52 @@ class Sigmoid(Module):
 
     def forward(self, x: Tensor) -> Tensor:
         return x.sigmoid()
+
+
+class Dropout(Module):
+    """Randomly zero entries with probability ``p`` during training.
+
+    Kept entries are scaled by ``1 / (1 - p)``, so the expected value is unchanged and the
+    layer is the identity in evaluation mode.
+
+    Args:
+        p: Probability of dropping an entry, ``0 <= p < 1``.
+        rng: Random generator for the masks; pass a seeded one for reproducible runs.
+    """
+
+    def __init__(self, p: float = 0.5, rng: np.random.Generator | None = None) -> None:
+        if not 0.0 <= p < 1.0:
+            raise ValueError(f"p must satisfy 0 <= p < 1, got {p}")
+        self.p = p
+        self.rng = rng or np.random.default_rng()
+
+    def forward(self, x: Tensor) -> Tensor:
+        if not self.training or self.p == 0.0:
+            return x
+        keep = 1.0 - self.p
+        return x * Tensor((self.rng.random(x.shape) < keep) / keep)
+
+
+class LayerNorm(Module):
+    """Normalise the last axis to zero mean and unit variance, then scale and shift.
+
+    Args:
+        features: Size of the last axis.
+        eps: Added to the variance to avoid division by zero.
+    """
+
+    def __init__(self, features: int, eps: float = 1e-5) -> None:
+        self.features = features
+        self.eps = eps
+        self.weight = Tensor(np.ones(features), requires_grad=True, name="scale")
+        self.bias = Tensor(np.zeros(features), requires_grad=True, name="shift")
+
+    def forward(self, x: Tensor) -> Tensor:
+        if x.ndim == 0 or x.shape[-1] != self.features:
+            raise ValueError(f"expected last axis of size {self.features}, got shape {x.shape}")
+        centered = x - x.mean(axis=-1, keepdims=True)
+        variance = (centered * centered).mean(axis=-1, keepdims=True)
+        return centered / (variance + self.eps) ** 0.5 * self.weight + self.bias
 
 
 class Sequential(Module):

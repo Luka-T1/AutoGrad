@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Tensor.__matmul__` accepts operands with two or more dimensions and broadcasts the leading
   batch axes by NumPy's rules.
+- `nn.Dropout` with inverted scaling and `nn.LayerNorm` over the last axis.
+- `Module.train()` and `Module.eval()`, applied to all sub-modules.
 
 ## [0.1.0] - 2026-12-09
 
