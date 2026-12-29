@@ -69,3 +69,84 @@ def test_zero_grad_clears_all_parameters(rng):
     assert any(np.any(p.grad != 0) for p in model.parameters())
     model.zero_grad()
     assert all(np.all(p.grad == 0) for p in model.parameters())
+
+
+def test_train_and_eval_apply_to_nested_modules():
+    inner = nn.Sequential(nn.Dropout(0.5))
+    model = nn.Sequential(nn.Linear(2, 2), inner)
+    assert model.training and inner.layers[0].training
+    assert model.eval() is model
+    assert not any(m.training for m in (model, model.layers[0], inner, inner.layers[0]))
+    model.train()
+    assert all(m.training for m in (model, model.layers[0], inner, inner.layers[0]))
+
+
+def test_dropout_rate_and_inverted_scaling(rng):
+    out = nn.Dropout(0.3, rng=rng)(Tensor(np.ones((200, 200)))).data
+    assert np.mean(out == 0.0) == pytest.approx(0.3, abs=0.01)
+    np.testing.assert_allclose(out[out != 0.0], 1.0 / 0.7)
+    assert out.mean() == pytest.approx(1.0, abs=0.02)
+
+
+def test_dropout_gradient_uses_the_forward_mask(rng):
+    x = Tensor(np.ones((6, 5)), requires_grad=True)
+    out = nn.Dropout(0.4, rng=rng)(x)
+    out.sum().backward()
+    np.testing.assert_array_equal(x.grad, out.data)
+
+
+def test_dropout_is_identity_in_eval_mode_and_for_zero_p(rng):
+    x = Tensor(rng.normal(size=(4, 3)))
+    np.testing.assert_array_equal(nn.Dropout(0.9).eval()(x).data, x.data)
+    np.testing.assert_array_equal(nn.Dropout(0.0)(x).data, x.data)
+
+
+def test_dropout_is_reproducible_with_a_fixed_seed():
+    x = Tensor(np.ones((10, 10)))
+    a, b = (nn.Dropout(0.5, rng=np.random.default_rng(7)) for _ in range(2))
+    first = a(x).data
+    np.testing.assert_array_equal(first, b(x).data)
+    assert not np.array_equal(first, a(x).data)  # a new mask on every call
+
+
+@pytest.mark.parametrize("p", [-0.1, 1.0, 1.5, float("nan")])
+def test_dropout_rejects_invalid_p(p):
+    with pytest.raises(ValueError, match="p must satisfy"):
+        nn.Dropout(p)
+
+
+def test_layer_norm_normalises_last_axis(rng):
+    out = nn.LayerNorm(16)(Tensor(rng.normal(3.0, 5.0, size=(2, 4, 16)))).data
+    np.testing.assert_allclose(out.mean(axis=-1), 0.0, atol=1e-12)
+    np.testing.assert_allclose(out.std(axis=-1), 1.0, atol=1e-4)
+
+
+def test_layer_norm_is_finite_for_constant_input():
+    np.testing.assert_array_equal(nn.LayerNorm(3)(Tensor(np.full((2, 3), 4.0))).data, 0.0)
+
+
+@pytest.mark.parametrize("shape", [(5, 4), (2, 3, 4)])
+def test_layer_norm_gradients(rng, shape):
+    layer = nn.LayerNorm(4)
+    layer.weight.data[:] = rng.normal(size=4)
+    layer.bias.data[:] = rng.normal(size=4)
+    x = Tensor(rng.normal(size=shape))
+    assert len(layer.parameters()) == 2
+    assert gradcheck(lambda *_: layer(x), [x, *layer.parameters()])
+
+
+def test_layer_norm_rejects_wrong_feature_count():
+    with pytest.raises(ValueError, match="last axis of size 4"):
+        nn.LayerNorm(4)(Tensor(np.zeros((2, 3))))
+
+
+def test_dropout_and_layer_norm_inside_sequential(rng):
+    model = nn.Sequential(
+        nn.Linear(3, 8, rng=rng), nn.LayerNorm(8), nn.ReLU(), nn.Dropout(0.5, rng=rng)
+    )
+    x = Tensor(rng.normal(size=(4, 3)))
+    assert len(model.parameters()) == 4
+    model(x).sum().backward()
+    assert all(np.any(p.grad != 0) for p in model.parameters())
+    model.eval()
+    np.testing.assert_array_equal(model(x).data, model(x).data)
