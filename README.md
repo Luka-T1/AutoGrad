@@ -13,10 +13,10 @@ A tiny reverse-mode autograd engine on NumPy tensors, small enough to read in on
 Scalar autograd toys are great for the idea but stop short of anything you would call a neural network. `micro-autograd` keeps the same core idea and lifts it to **n-dimensional tensors**: broadcasting, matrix multiplication, reductions, indexing and a numerically stable softmax/cross-entropy, all differentiated by hand and **verified against finite differences**.
 
 - One readable file (`tensor.py`) holds the entire engine. Every op is a forward value plus a small `_backward` closure.
-- `nn` (Linear, LayerNorm, Dropout, MLP, ReLU/Tanh/Sigmoid), `optim` (SGD with momentum, Adam) and losses (MSE, cross-entropy) are thin layers on top.
+- `nn` (Linear, LayerNorm, Dropout, MLP, ReLU/Tanh/Sigmoid), `optim` (SGD with momentum, Adam, StepLR and CosineAnnealingLR schedulers), a mini-batch `DataLoader` and losses (MSE, cross-entropy) are thin layers on top.
 - A graph visualizer emits **Mermaid** or an **SVG/PNG via Matplotlib**. No Graphviz install needed.
 - `gradcheck` is a public utility: test your own new op in three lines.
-- Fully typed, documented, 50+ tests.
+- Fully typed, documented, 100+ tests.
 
 ## Quick start
 
@@ -42,6 +42,25 @@ loss = F.cross_entropy(model(x), labels)
 loss.backward()  # fills .grad on every parameter
 opt.step()
 ```
+
+Mini-batches and a learning-rate schedule:
+
+```python
+from micro_autograd.data import DataLoader, make_moons
+
+X, y = make_moons(300)
+loader = DataLoader(X, y, batch_size=32, shuffle=True, seed=0)  # drop_last=False by default
+scheduler = optim.CosineAnnealingLR(opt, t_max=100)  # or optim.StepLR(opt, step_size=30, gamma=0.1)
+
+for epoch in range(100):
+    for xb, yb in loader:  # a new order every epoch
+        opt.zero_grad()
+        F.cross_entropy(model(Tensor(xb)), yb).backward()
+        opt.step()
+    scheduler.step()  # updates opt.lr
+```
+
+`DataLoader` always yields a tuple, so a single array is unpacked with `for (xb,) in loader`.
 
 ## How it works
 
@@ -73,7 +92,7 @@ The visualizer renders any real graph, e.g. `python examples/graph_demo.py`:
 
 | Experiment | Model | Result |
 | --- | --- | --- |
-| Two moons classification (`examples/moons.py`) | MLP 2-16-16-2, tanh, Adam | 99.3% train / 97.3% test accuracy, 300 epochs |
+| Two moons classification (`examples/moons.py`) | MLP 2-16-16-2, tanh, Adam, batches of 32, cosine schedule | 99.7% train / 97.3% test accuracy, 100 epochs |
 | Noisy sine regression (`examples/regression.py`) | MLP 1-32-32-1, tanh, Adam | RMSE 0.027 against the noise-free curve |
 | Gradient check (2-8-8-2 tanh MLP, cross-entropy) | all parameters | max abs error vs. finite differences ~1e-10 |
 
@@ -93,14 +112,15 @@ Numbers come from the fixed seeds used in the examples and run in a few seconds 
 
 - `conv2d` with im2col.
 - Higher-order derivatives (make backward closures themselves differentiable).
-- Mini-batch `DataLoader`, learning-rate schedulers, gradient clipping.
+- Gradient clipping.
+- A PyPI package.
 - Float32 / mixed-precision support and an optional `einsum` primitive.
 - Interactive graph viewer (HTML) and a step-by-step "backprop animation".
 
 ## Roadmap / Releases
 
 - **v0.1.0 (current):** Tensor engine, nn (Linear, MLP, activations), SGD/Adam, MSE/cross-entropy, `gradcheck`, Mermaid/Matplotlib graph visualizer, moons and regression examples.
-- **v0.2.0 (in progress):** batched matmul (done), Dropout/LayerNorm (done), `conv2d`, mini-batch data loading and LR schedulers, published to PyPI.
+- **v0.2.0 (in progress):** batched matmul (done), Dropout/LayerNorm (done), mini-batch data loading and LR schedulers (done).
 
 ## License
 
