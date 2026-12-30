@@ -2,9 +2,9 @@ import numpy as np
 
 from micro_autograd import Tensor, no_grad
 from micro_autograd import functional as F
-from micro_autograd.data import make_moons, make_sine
+from micro_autograd.data import DataLoader, make_moons, make_sine
 from micro_autograd.nn import MLP
-from micro_autograd.optim import SGD, Adam
+from micro_autograd.optim import SGD, Adam, CosineAnnealingLR
 
 
 def test_moons_dataset_shape_and_balance():
@@ -26,6 +26,23 @@ def test_mlp_learns_moons():
     with no_grad():
         acc = (model(Tensor(X)).data.argmax(axis=1) == y).mean()
     assert loss.item() < first / 4 and acc > 0.95
+
+
+def test_mlp_learns_moons_with_mini_batches():
+    X, y = make_moons(200, noise=0.15, seed=0)
+    model = MLP(2, [16, 16], 2, activation="tanh", seed=0)
+    loader = DataLoader(X, y, batch_size=32, shuffle=True, seed=0)
+    opt = Adam(model.parameters(), lr=0.02)
+    scheduler = CosineAnnealingLR(opt, t_max=40)
+    for _ in range(40):
+        for xb, yb in loader:
+            opt.zero_grad()
+            F.cross_entropy(model(Tensor(xb)), yb).backward()
+            opt.step()
+        scheduler.step()
+    with no_grad():
+        acc = (model(Tensor(X)).data.argmax(axis=1) == y).mean()
+    assert acc > 0.95
 
 
 def test_mlp_regresses_sine_with_sgd_momentum():
