@@ -119,8 +119,8 @@ Numbers come from the fixed seeds used in the examples and run in a few seconds 
 
 ## Roadmap / Releases
 
-- **v0.1.0 (current):** Tensor engine, nn (Linear, MLP, activations), SGD/Adam, MSE/cross-entropy, `gradcheck`, Mermaid/Matplotlib graph visualizer, moons and regression examples.
-- **v0.2.0 (in progress):** batched matmul (done), Dropout/LayerNorm (done), mini-batch data loading and LR schedulers (done).
+- **v0.1.0:** Tensor engine, nn (Linear, MLP, activations), SGD/Adam, MSE/cross-entropy, `gradcheck`, Mermaid/Matplotlib graph visualizer, moons and regression examples.
+- **v0.2.0 (current):** batched matmul, Dropout/LayerNorm, mini-batch data loading and LR schedulers.
 
 ## License
 

@@ -4,7 +4,7 @@ from micro_autograd import functional, nn, optim
 from micro_autograd.gradcheck import gradcheck
 from micro_autograd.tensor import Tensor, is_grad_enabled, no_grad
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Tensor",
