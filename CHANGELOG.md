@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   batch axes by NumPy's rules.
 - `nn.Dropout` with inverted scaling and `nn.LayerNorm` over the last axis.
 - `Module.train()` and `Module.eval()`, applied to all sub-modules.
+- `data.DataLoader` for aligned mini-batches over one or more arrays, with seeded shuffling and
+  `drop_last`.
+- `optim.StepLR` and `optim.CosineAnnealingLR` learning-rate schedulers.
+
+### Changed
+
+- The moons example trains on mini-batches with a cosine schedule.
 
 ## [0.1.0] - 2026-12-09
 

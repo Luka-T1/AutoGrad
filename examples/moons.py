@@ -16,9 +16,9 @@ import numpy as np
 
 from micro_autograd import Tensor, no_grad
 from micro_autograd import functional as F
-from micro_autograd.data import make_moons
+from micro_autograd.data import DataLoader, make_moons
 from micro_autograd.nn import MLP
-from micro_autograd.optim import Adam
+from micro_autograd.optim import Adam, CosineAnnealingLR
 
 
 def accuracy(model: MLP, X: np.ndarray, y: np.ndarray) -> float:
@@ -28,25 +28,34 @@ def accuracy(model: MLP, X: np.ndarray, y: np.ndarray) -> float:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--epochs", type=int, default=300)
+    parser.add_argument("--epochs", type=int, default=100)
+    parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--out", type=Path, default=Path("docs/assets/moons_decision_boundary.png"))
     args = parser.parse_args()
 
     X, y = make_moons(300, noise=0.2, seed=0)
     X_test, y_test = make_moons(300, noise=0.2, seed=1)
     model = MLP(2, [16, 16], 2, activation="tanh", seed=0)
+    loader = DataLoader(X, y, batch_size=args.batch_size, shuffle=True, seed=0)
     opt = Adam(model.parameters(), lr=0.02)
+    scheduler = CosineAnnealingLR(opt, t_max=args.epochs)
 
     losses = []
     for epoch in range(args.epochs):
-        opt.zero_grad()
-        loss = F.cross_entropy(model(Tensor(X)), y)
-        loss.backward()
-        opt.step()
-        losses.append(loss.item())
-        if epoch % 50 == 0 or epoch == args.epochs - 1:
+        lr = opt.lr
+        total = 0.0
+        for xb, yb in loader:
+            opt.zero_grad()
+            loss = F.cross_entropy(model(Tensor(xb)), yb)
+            loss.backward()
+            opt.step()
+            total += loss.item() * len(xb)
+        scheduler.step()
+        losses.append(total / len(X))
+        if epoch % 20 == 0 or epoch == args.epochs - 1:
             print(
-                f"epoch {epoch:4d}  loss {loss.item():.4f}  train acc {accuracy(model, X, y):.3f}"
+                f"epoch {epoch:4d}  lr {lr:.4f}  loss {losses[-1]:.4f}  "
+                f"train acc {accuracy(model, X, y):.3f}"
             )
     train_acc, test_acc = accuracy(model, X, y), accuracy(model, X_test, y_test)
     print(f"final: train acc {train_acc:.3f}, test acc {test_acc:.3f}")
@@ -65,7 +74,7 @@ def main() -> None:
     ax.set_xlabel("x1")
     ax.set_ylabel("x2")
     ax_loss.plot(losses, color="#1d4ed8")
-    ax_loss.set_title("Cross-entropy loss (Adam, lr 0.02)")
+    ax_loss.set_title("Mini-batch loss (Adam, cosine lr)")
     ax_loss.set_xlabel("epoch")
     ax_loss.grid(alpha=0.3)
     fig.tight_layout()

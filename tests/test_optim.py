@@ -51,3 +51,54 @@ def test_optimizer_validation():
         optim.SGD([], lr=0.1)
     with pytest.raises(ValueError):
         optim.Adam([Tensor(1.0, requires_grad=True)], lr=0.0)
+
+
+def record_lrs(scheduler, steps):
+    """Learning rates before the first step and after each of ``steps`` steps."""
+    lrs = [scheduler.optimizer.lr]
+    for _ in range(steps):
+        scheduler.step()
+        lrs.append(scheduler.optimizer.lr)
+    return lrs
+
+
+@pytest.fixture(params=[optim.SGD, optim.Adam], ids=["sgd", "adam"])
+def opt(request):
+    return request.param([Tensor([1.0], requires_grad=True)], lr=0.4)
+
+
+def test_step_lr_matches_closed_form(opt):
+    lrs = record_lrs(optim.StepLR(opt, step_size=3, gamma=0.5), 7)
+    np.testing.assert_allclose(lrs, [0.4, 0.4, 0.4, 0.2, 0.2, 0.2, 0.1, 0.1])
+
+
+def test_cosine_lr_matches_closed_form(opt):
+    lrs = record_lrs(optim.CosineAnnealingLR(opt, t_max=8, min_lr=0.1), 8)
+    np.testing.assert_allclose(lrs, 0.1 + 0.3 * (1 + np.cos(np.pi * np.arange(9) / 8)) / 2)
+    np.testing.assert_allclose([lrs[0], lrs[4], lrs[8]], [0.4, 0.25, 0.1])
+
+
+def test_cosine_lr_stays_at_minimum(opt):
+    lrs = record_lrs(optim.CosineAnnealingLR(opt, t_max=2, min_lr=0.1), 5)
+    np.testing.assert_allclose(lrs[2:], 0.1)
+
+
+def test_scheduled_lr_is_used_by_the_optimizer():
+    w = Tensor([1.0], requires_grad=True)
+    sgd = optim.SGD([w], lr=1.0)
+    optim.StepLR(sgd, step_size=1, gamma=0.1).step()
+    w.grad[...] = [2.0]
+    sgd.step()
+    np.testing.assert_allclose(w.data, [0.8])
+
+
+def test_scheduler_validation(opt):
+    with pytest.raises(ValueError, match="step_size"):
+        optim.StepLR(opt, step_size=0)
+    with pytest.raises(ValueError, match="gamma"):
+        optim.StepLR(opt, step_size=1, gamma=0.0)
+    with pytest.raises(ValueError, match="t_max"):
+        optim.CosineAnnealingLR(opt, t_max=0)
+    for min_lr in (-0.1, 0.5):
+        with pytest.raises(ValueError, match="min_lr"):
+            optim.CosineAnnealingLR(opt, t_max=1, min_lr=min_lr)

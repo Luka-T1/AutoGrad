@@ -1,7 +1,8 @@
-"""First-order optimizers that update ``Tensor.data`` in place from ``Tensor.grad``."""
+"""First-order optimizers that update ``Tensor.data`` in place, and learning-rate schedulers."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 
 import numpy as np
@@ -9,7 +10,7 @@ from numpy.typing import NDArray
 
 from micro_autograd.tensor import Tensor
 
-__all__ = ["SGD", "Adam", "Optimizer"]
+__all__ = ["SGD", "Adam", "CosineAnnealingLR", "LRScheduler", "Optimizer", "StepLR"]
 
 
 class Optimizer:
@@ -86,3 +87,61 @@ class Adam(Optimizer):
             v *= self.beta2
             v += (1.0 - self.beta2) * g * g
             p.data -= self.lr * (m / c1) / (np.sqrt(v / c2) + self.eps)
+
+
+class LRScheduler:
+    """Base class that sets ``optimizer.lr`` from the number of ``step()`` calls so far.
+
+    The learning rate of the optimizer at construction time is the base rate. Call ``step()``
+    once per epoch (or once per batch, with the schedule length counted in batches).
+    """
+
+    def __init__(self, optimizer: Optimizer) -> None:
+        self.optimizer = optimizer
+        self.base_lr = optimizer.lr
+        self.t = 0
+
+    def get_lr(self) -> float:
+        """Learning rate after ``self.t`` steps."""
+        raise NotImplementedError
+
+    def step(self) -> None:
+        """Advance the schedule by one step and update the optimizer."""
+        self.t += 1
+        self.optimizer.lr = self.get_lr()
+
+
+class StepLR(LRScheduler):
+    """Multiply the learning rate by ``gamma`` every ``step_size`` steps."""
+
+    def __init__(self, optimizer: Optimizer, step_size: int, gamma: float = 0.1) -> None:
+        if step_size < 1:
+            raise ValueError("step_size must be at least 1")
+        if gamma <= 0:
+            raise ValueError("gamma must be positive")
+        super().__init__(optimizer)
+        self.step_size = step_size
+        self.gamma = gamma
+
+    def get_lr(self) -> float:
+        return self.base_lr * self.gamma ** (self.t // self.step_size)
+
+
+class CosineAnnealingLR(LRScheduler):
+    """Decay from the base rate to ``min_lr`` along half a cosine over ``t_max`` steps.
+
+    After ``t_max`` steps the learning rate stays at ``min_lr``.
+    """
+
+    def __init__(self, optimizer: Optimizer, t_max: int, min_lr: float = 0.0) -> None:
+        if t_max < 1:
+            raise ValueError("t_max must be at least 1")
+        if not 0 <= min_lr <= optimizer.lr:
+            raise ValueError("min_lr must be between 0 and the optimizer's learning rate")
+        super().__init__(optimizer)
+        self.t_max = t_max
+        self.min_lr = min_lr
+
+    def get_lr(self) -> float:
+        progress = min(self.t / self.t_max, 1.0)
+        return self.min_lr + (self.base_lr - self.min_lr) * (1 + math.cos(math.pi * progress)) / 2
