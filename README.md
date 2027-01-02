@@ -8,7 +8,7 @@ A tiny reverse-mode autograd engine on NumPy tensors, small enough to read in on
 
 ![Decision boundary of an MLP trained with micro-autograd on two moons](docs/assets/moons_decision_boundary.png)
 
-## Why this is interesting
+## Features
 
 Scalar autograd toys are great for the idea but stop short of anything you would call a neural network. `micro-autograd` keeps the same core idea and lifts it to **n-dimensional tensors**: broadcasting, matrix multiplication, reductions, indexing and a numerically stable softmax/cross-entropy, all differentiated by hand and **verified against finite differences**.
 
@@ -100,6 +100,12 @@ The visualizer renders any real graph, e.g. `python examples/graph_demo.py`:
 
 Numbers come from the fixed seeds used in the examples and run in a few seconds on a laptop CPU.
 
+## Limitations
+
+- No convolution and no `einsum` primitive.
+- First-order gradients only: the backward closures are not differentiable themselves.
+- No gradient clipping and no mixed-precision support.
+
 ## References
 
 - A. Karpathy, [micrograd](https://github.com/karpathy/micrograd) and the video "The spelled-out intro to neural networks and backpropagation".
@@ -107,20 +113,6 @@ Numbers come from the fixed seeds used in the examples and run in a few seconds 
 - D. Rumelhart, G. Hinton, R. Williams, "Learning representations by back-propagating errors", Nature, 1986.
 - D. Kingma, J. Ba, "Adam: A Method for Stochastic Optimization", ICLR 2015.
 - K. He et al., "Delving Deep into Rectifiers", ICCV 2015 (He initialisation).
-
-## Ideas for future work
-
-- `conv2d` with im2col.
-- Higher-order derivatives (make backward closures themselves differentiable).
-- Gradient clipping.
-- A PyPI package.
-- Float32 / mixed-precision support and an optional `einsum` primitive.
-- Interactive graph viewer (HTML) and a step-by-step "backprop animation".
-
-## Roadmap / Releases
-
-- **v0.1.0:** Tensor engine, nn (Linear, MLP, activations), SGD/Adam, MSE/cross-entropy, `gradcheck`, Mermaid/Matplotlib graph visualizer, moons and regression examples.
-- **v0.2.0 (current):** batched matmul, Dropout/LayerNorm, mini-batch data loading and LR schedulers.
 
 ## License
 
